@@ -2,7 +2,7 @@
   "date": "2026-11-27",
   "oneYear": 4.58,
   "tenYear": 4.91,
-  "checkedAt": "2026-12-01T11:48:21.043968+00:00",
+  "checkedAt": "2026-12-02T18:13:04.320300+00:00",
   "source": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=WGS1YR,WGS10YR",
   "series": [
     "WGS1YR",
