@@ -178,7 +178,7 @@ footer.site-footer .legal {
   margin: 0 auto 24px;
 }
   </style>
-  <link rel="stylesheet" href="calculator.css" />
+  <link rel="stylesheet" href="calculator.css?v=fha-case-date-1" />
 </head>
 <body>
   <nav class="topbar" aria-label="Site header">
@@ -254,6 +254,12 @@ footer.site-footer .legal {
         <small class="hint">Total balance of mortgages/loans to be paid off at closing.</small>
       </div>
 
+      <div class="field">
+        <label for="caseAssignmentDate">FHA Case Assignment Date (optional)</label>
+        <div class="control"><input type="date" id="caseAssignmentDate" aria-describedby="caseDateHint" /></div>
+        <small class="hint" id="caseDateHint">If known, use the date FHA assigned the case number. If blank, the estimate uses today's date in Pacific Time.</small>
+      </div>
+
       <div class="field rate-field">
         <label for="rateMode">Rate source</label><select id="rateMode"><option value="auto">Latest published weekly CMT</option><option value="manual">Historical / manual scenario</option></select><label for="cmt">1-Year CMT · initial rate index</label>
         <div class="control with-suffix">
@@ -297,6 +303,7 @@ footer.site-footer .legal {
           <div class="label">Maximum Claim Amount</div>
           <div class="value" id="mcaDisplay">$0</div>
         </div>
+        <p class="hint mca-policy" id="mcaPolicyDisplay" hidden></p>
         <div class="row">
           <div class="label">Lender Margin</div>
           <div class="value" id="marginDisplay">2.00%</div>
@@ -349,7 +356,7 @@ footer.site-footer .legal {
       <details class="explanation">
         <summary>Understand your estimate</summary>
         <p><strong>Expected rate:</strong> the 10-year Treasury CMT plus the lender margin. This is a calculation assumption, not a quoted note rate.</p>
-        <p><strong>Maximum claim amount:</strong> the lesser of the home value and the calculator's lending limit.</p>
+        <p><strong>Maximum claim amount:</strong> for this estimate, the lesser of the property value used and the <a href="https://www.hud.gov/program_offices/housing/sfh/hecm/" target="_blank" rel="noopener noreferrer">FHA HECM cap</a> for the case-assignment year. It is not the amount you can borrow.</p>
         <p><strong>Principal limit:</strong> the maximum claim amount multiplied by the estimated principal limit factor. The official HUD table is used at the expected rate rounded to the nearest one-eighth percent.</p>
         <p><strong>Net proceeds:</strong> the estimated principal limit after mortgage payoff and estimated costs. Underwriting and other required set-asides may change the amount available.</p>
       </details>
@@ -362,7 +369,7 @@ footer.site-footer .legal {
 
       <p class="note">
         This is an educational estimate using the official HUD Principal Limit Factor table, the calculator's
-        configured lending limit ($1,209,750), 2.0% UFMIP, capped origination fees ($2,500–$6,000), and estimated
+        FHA HECM cap for the case-assignment date shown (or the estimate date if not entered), 2.0% UFMIP, capped origination fees ($2,500–$6,000), and estimated
         third-party fees. Purchase investment uses the existing model and excludes third-party fees;
         budget for those separately. First-year cash subtracts mandatory obligations from the greater of 60% of principal limit or mandatory obligations plus 10%, capped at the principal limit. Assumes no initial cash draw, LESA, servicing reserve or additional property-charge obligations.
         Actual figures depend on program type, interest rates, mandatory obligations (e.g., taxes, insurance),
@@ -430,7 +437,7 @@ footer.site-footer .legal {
     </div>
   </footer>
 
-  <script src="data/hud-plf.js"></script><script src="hecm.js"></script><script src="rates.js"></script>
+  <script src="data/hud-plf.js"></script><script src="hecm.js?v=fha-case-date-1"></script><script src="rates.js"></script>
   <script>
 (function () {
   "use strict";
@@ -446,6 +453,7 @@ footer.site-footer .legal {
   const homeValueEl = document.getElementById("homeValue");
   const purchasePriceEl = document.getElementById("purchasePrice");
   const existingMortgagesEl = document.getElementById("existingMortgages");
+  const caseAssignmentDateEl = document.getElementById("caseAssignmentDate");
   const cmtEl = document.getElementById("cmt");
   const expectedCmtEl = document.getElementById("expectedCmt");
   const rateModeEl = document.getElementById("rateMode");
@@ -496,6 +504,7 @@ footer.site-footer .legal {
   const netLabel = document.getElementById("netLabel");
 
   const mcaDisplay = document.getElementById("mcaDisplay");
+  const mcaPolicyDisplay = document.getElementById("mcaPolicyDisplay");
   const marginDisplay = document.getElementById("marginDisplay");
   const eirDisplay = document.getElementById("eirDisplay");
   const plfDisplay = document.getElementById("plfDisplay");
@@ -596,17 +605,24 @@ footer.site-footer .legal {
     let result;
     try {
       if (invalid) throw Error("Enter a valid " + document.querySelector('label[for="' + invalid.id + '"]').textContent.toLowerCase() + ".");
+      if (!caseAssignmentDateEl.validity.valid) throw Error("Enter a valid FHA case assignment date.");
       result = Hecm.calculateEstimate({
         age:Number(ageEl.value), value:Number((isH4p?purchasePriceEl:homeValueEl).value),
         oneYear:Number(cmtEl.value), tenYear:Number(expectedCmtEl.value), margin:Number(marginEl.value),
         payoff:isH4p?0:Number(existingMortgagesEl.value), fees:Number(thirdPartyFeesEl.value),
-        repairs:isH4p?0:Number(repairsEl.value), repairFee:isH4p?0:Number(repairFeeEl.value), mode
+        repairs:isH4p?0:Number(repairsEl.value), repairFee:isH4p?0:Number(repairFeeEl.value), mode,
+        caseAssignmentDate:caseAssignmentDateEl.value
       });
     } catch(error) {
       currentEstimate=null;openReport.disabled=true;estimateStatus.textContent=error.message;
+      mcaPolicyDisplay.hidden=true;
       document.querySelectorAll(".summary .value").forEach(el=>el.textContent="—");return;
     }
     const currency = value => currencyFmt.format(value);
+    const {year,cap,date,assumed}=result.fhaLimit;
+    const caseDateCopy=assumed?"Not entered; assumes estimate date "+date+" (Pacific Time)":date;
+    mcaPolicyDisplay.textContent=year+" FHA cap: "+currency(cap)+". "+(assumed?"Assumes estimate date ":"FHA case assigned ")+date+".";
+    mcaPolicyDisplay.hidden=false;
     const displays = {mcaDisplay:result.maxClaimAmount,grossLimitDisplay:result.principalLimit,ufmipDisplay:result.ufmip,
       originationDisplay:result.originationFee,thirdPartyDisplay:Number(thirdPartyFeesEl.value),closingCostsDisplay:result.closingCosts,
       existingMortgagesDisplay:Number(existingMortgagesEl.value),repairReserveDisplay:result.repairReserve,
@@ -625,6 +641,7 @@ footer.site-footer .legal {
       rate:manual?{date:"manual scenario",source:Hecm.tableSource,status:"manual"}:{...rateController.state.observation,status:rateController.state.status},
       assumptions:[
         [isH4p?"Purchase price":"Estimated home value",currency(Number((isH4p?purchasePriceEl:homeValueEl).value))],
+        ["FHA case assignment date",caseDateCopy],["FHA HECM cap",currency(cap)+" ("+year+")"],
         ["Borrower age used",ageEl.value],["1-year CMT",cmtEl.value+"%"],["10-year CMT",expectedCmtEl.value+"%"],
         ["Lender margin",marginEl.value+"%"],["Initial rate",result.initialRate+"%"],["Expected rate",result.expectedRate+"%"],
         ["HUD lookup rate",result.lookupRate+"%"],["HUD table version",result.tableVersion],
@@ -676,6 +693,8 @@ footer.site-footer .legal {
     homeValueEl.addEventListener("input", recalc);
     purchasePriceEl.addEventListener("input", recalc);
     existingMortgagesEl.addEventListener("input", recalc);
+    caseAssignmentDateEl.addEventListener("input", recalc);
+    caseAssignmentDateEl.addEventListener("change", recalc);
     marginEl.addEventListener("input", () => { marginRangeEl.value = marginEl.value; recalc(); });
     marginRangeEl.addEventListener("input", () => { marginEl.value = marginRangeEl.value; recalc(); });
     thirdPartyFeesEl.addEventListener("input", recalc);
@@ -697,6 +716,7 @@ footer.site-footer .legal {
     const content = document.getElementById("reportContent");
     const shareStatus = document.getElementById("shareStatus");
     openReport.addEventListener("click", () => {
+      recalc(); // A blank case date may have crossed Pacific midnight since the last input.
       if (!currentEstimate) return;
       const snapshot = JSON.parse(JSON.stringify(currentEstimate));
       const rateCopy = snapshot.rate.date + " · " + (snapshot.rate.status === "ready" ? "latest published weekly observation at capture" : "historical / manual observation; latest rate not verified");

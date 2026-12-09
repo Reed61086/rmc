@@ -79,15 +79,22 @@ Set LIVE_CMT=1 for browser verification against the locally validated published
 rate asset. Browser tests route the Pages origin to local candidate files and do
 not deploy. Screenshots/PDFs are ignored under test-results/.
 
+## FHA HECM cap
+The refinance and purchase calculators use the same [HUD maximum claim amount
+limits](https://www.hud.gov/program_offices/housing/sfh/hecm/) by FHA case assignment date.
+The verified calendar-year caps are $1,209,750 for 2025, $1,249,125 for 2026, and
+[$1,283,100 for 2027](https://www.hud.gov/news/hud-no-26-103). A blank date uses
+today's Pacific date and labels it as an assumption in the estimate and saved report.
+An entered date is specific to the current page session and is not stored in the browser.
+Rates and their observation dates do not select the cap. Unsupported years stop
+the calculation rather than reuse a prior cap. Add and test new years only after
+HUD publishes their limits.
+
 ## Remaining limitations and rollback
-Configured lending cap $1,209,750 is preserved from the previous implementation;
-it is not the 2026 limit and is not refreshed by CMT. Annual cap policy is the next
-separate correction. Purchase required investment still excludes third-party fees;
+Purchase required investment still excludes third-party fees;
 budget separately. No projections, underwriting eligibility decisions, borrower
 contact, lifecycle changes or database migrations are introduced.
 
-After merge verify Pages assets and the scheduled workflow including its requested
-Pages build. Rollback: revert this correction commit and disable the new weekly
-workflow if it has been activated. Baseline is merge commit
-1690439229fba00deee2e5b42097b36cb902f8aa. The old approximation/first-year formula
-would return after rollback and must not be represented as corrected.
+After releasing the cap update, verify the public calculator and report in both
+modes. If rolling back the cap update, leave the separate weekly CMT workflow
+unchanged. The previous public calculator hardcoded the 2025 cap for all cases.

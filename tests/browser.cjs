@@ -4,11 +4,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const origin = 'https://reed61086.github.io/rmc/';
-const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-const friday = new Date(Date.parse(date)); friday.setUTCDate(friday.getUTCDate()-((friday.getUTCDay()+2)%7));
-const weekDate=friday.toISOString().slice(0,10);
-const previousDate = new Date(Date.parse(weekDate) - 7*86400000).toISOString().slice(0, 10);
-const fixture = (value = 4.3, observationDate = weekDate) => JSON.stringify({date:observationDate,oneYear:value,tenYear:value,checkedAt:new Date(Date.now()-60000).toISOString()});
+// Keep both Friday observations inside the application's 10-day validity window.
+const fixtureTime = new Date('2026-12-05T20:00:00Z');
+const weekDate = '2026-12-04', previousDate = '2026-11-27';
+const fixture = (value = 4.3, observationDate = weekDate) => JSON.stringify({date:observationDate,oneYear:value,tenYear:value,checkedAt:new Date(fixtureTime.getTime()-60000).toISOString()});
 async function localAssets(page) {
   // Exercise the deployed origin with local candidate assets, without publishing.
   await page.route(origin + '**', route => {
@@ -20,7 +19,10 @@ async function localAssets(page) {
   });
 }
 (async () => {
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
+  const browser = await chromium.launch({
+    ...(process.env.BROWSER_EXECUTABLE ? { executablePath: process.env.BROWSER_EXECUTABLE } : { channel: process.env.BROWSER_CHANNEL || 'chrome' }),
+    headless: true
+  });
   fs.mkdirSync(path.join(root, 'test-results'), { recursive: true });
   try {
     const context = await browser.newContext();
@@ -28,7 +30,7 @@ async function localAssets(page) {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await localAssets(page);
-    await page.clock.install({ time: new Date() });
+    await page.clock.install({ time: fixtureTime });
     let requests = 0, response = fixture(4.3, previousDate);
     await page.route(origin + 'data/cmt-weekly.json', route => { requests++; return route.fulfill({ body: response, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' } }); });
     await page.addInitScript(() => Object.defineProperty(navigator, 'share', { value: undefined, configurable: true }));
@@ -113,6 +115,67 @@ async function localAssets(page) {
     console.log('PASS: exact borrower benchmark, repair reserve, rate separation, manual provenance and invalid repair input');
     await context.close();
 
+    const capContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'en-US', timezoneId: 'UTC' });
+    const capPage = await capContext.newPage();
+    const capErrors = [];
+    capPage.on('pageerror', error => capErrors.push(error.message));
+    await localAssets(capPage);
+    await capPage.clock.setFixedTime(new Date('2027-01-01T07:59:59Z'));
+    await capPage.goto(origin);
+    await capPage.locator('#rateMode').selectOption('manual');
+    await capPage.locator('#cmt').fill('4.15');
+    await capPage.locator('#expectedCmt').fill('4.78');
+    await capPage.locator('#homeValue').fill('1350000');
+    const mca = capPage.locator('#mcaDisplay'), policy = capPage.locator('#mcaPolicyDisplay');
+    const caseDate = capPage.getByLabel('FHA Case Assignment Date (optional)', { exact: true });
+    assert.equal(await caseDate.inputValue(), '');
+    assert.equal(await mca.textContent(), '$1,249,125');
+    assert.match(await policy.textContent(), /Assumes estimate date 2026-12-31/);
+    await capPage.clock.setFixedTime(new Date('2027-01-01T08:00:00Z'));
+    await capPage.locator('#openReport').click();
+    assert.equal(await mca.textContent(), '$1,283,100');
+    assert.match(await policy.textContent(), /Assumes estimate date 2027-01-01/);
+    assert.match(await capPage.locator('#reportContent').textContent(), /Not entered; assumes estimate date 2027-01-01 \(Pacific Time\)/);
+    await capPage.locator('#closeReport').click();
+    for (const [modeButton, priceId] of [['#modeStandard','#homeValue'], ['#modeH4p','#purchasePrice']]) {
+      await capPage.locator(modeButton).click();
+      await capPage.locator(priceId).fill('1350000');
+      await caseDate.fill('2026-12-31');
+      assert.equal(await mca.textContent(), '$1,249,125');
+      assert.match(await policy.textContent(), /FHA case assigned 2026-12-31/);
+      await caseDate.fill('2027-01-01');
+      assert.equal(await mca.textContent(), '$1,283,100');
+      await capPage.locator(priceId).fill('1260000');
+      assert.equal(await mca.textContent(), '$1,260,000');
+      assert.match(await policy.textContent(), /2027 FHA cap: \$1,283,100/);
+      await capPage.locator(priceId).fill('1350000');
+      await capPage.locator('#openReport').click();
+      const reportCopy = await capPage.locator('#reportContent').textContent();
+      assert.match(reportCopy, /FHA case assignment date2027-01-01/);
+      assert.match(reportCopy, /FHA HECM cap\$1,283,100 \(2027\)/);
+      await caseDate.fill('2026-12-31');
+      assert.equal(await capPage.locator('#reportContent').textContent(), reportCopy, 'captured cap and date stay frozen');
+      await capPage.evaluate(() => Object.defineProperty(navigator, 'share', { configurable: true, value: async ({ text }) => { window.testSharedEstimate = text; } }));
+      await capPage.locator('#shareReport').click();
+      assert.match(await capPage.evaluate(() => window.testSharedEstimate), /FHA case assignment date: 2027-01-01/);
+      assert.match(await capPage.evaluate(() => window.testSharedEstimate), /FHA HECM cap: \$1,283,100 \(2027\)/);
+      await capPage.emulateMedia({ media: 'print' });
+      assert.equal(await capPage.locator('#report').isVisible(), true);
+      assert.match(await capPage.locator('#reportContent').textContent(), /FHA HECM cap\$1,283,100 \(2027\)/);
+      await capPage.pdf({ path: path.join(root, 'test-results', priceId === '#homeValue' ? 'refinance-cap-report.pdf' : 'purchase-cap-report.pdf'), format: 'Letter' });
+      await capPage.emulateMedia({ media: 'screen' });
+      await capPage.locator('#closeReport').click();
+    }
+    await caseDate.fill('2028-01-01');
+    assert.equal(await capPage.locator('#openReport').isDisabled(), true);
+    assert.equal(await policy.isVisible(), false);
+    assert.match(await capPage.locator('#estimateStatus').textContent(), /No verified FHA HECM cap for 2028/);
+    await caseDate.fill('');
+    assert.equal(await capPage.locator('#openReport').isDisabled(), false);
+    assert.deepEqual(capErrors, []);
+    await capContext.close();
+    console.log('PASS: cutoff before and after Pacific midnight, both modes, frozen cap in share and print, and unsupported date blocked');
+
     const offlineContext = await browser.newContext();
     const offline = await offlineContext.newPage();
     await localAssets(offline);
@@ -127,8 +190,8 @@ async function localAssets(page) {
     const cachedContext = await browser.newContext();
     const cached = await cachedContext.newPage();
     await localAssets(cached);
-    await cached.clock.install({ time: new Date() });
-    await cached.addInitScript(({ date }) => localStorage.setItem('rmc-weekly-cmt-v2', JSON.stringify({ date, oneYear:4.1, tenYear:4.1, checkedAt:new Date(Date.now()-60000).toISOString(), retrievedAt: Date.now() - 60000 })), { date: previousDate });
+    await cached.clock.install({ time: fixtureTime });
+    await cached.addInitScript(({ date, checkedAt }) => localStorage.setItem('rmc-weekly-cmt-v2', JSON.stringify({ date, oneYear:4.1, tenYear:4.1, checkedAt:new Date(checkedAt).toISOString(), retrievedAt:checkedAt })), { date: previousDate, checkedAt:fixtureTime.getTime()-120000 });
     let recovered = false;
     await cached.route(origin + 'data/cmt-weekly.json', route => route.fulfill({ body: recovered ? fixture() : '{broken', contentType: 'application/json', headers: { 'access-control-allow-origin': '*' } }));
     await cached.goto(origin);
